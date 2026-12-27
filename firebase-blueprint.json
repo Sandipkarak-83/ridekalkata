@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated rider or captain registration profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "role": { "type": "string", "enum": ["RIDER", "CAPTAIN"], "description": "Active portal role." },
+        "fullName": { "type": "string", "description": "User full display name (1-80 chars)." },
+        "phone": { "type": "string", "description": "Contact phone number (8-20 chars)." },
+        "email": { "type": "string", "description": "Contact email address (3-120 chars)." },
+        "preferredArea": { "type": "string", "description": "Optional Kolkata neighborhood preference." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "role", "fullName", "phone", "email", "createdAt", "updatedAt"]
+    },
+    "CaptainKyc": {
+      "title": "CaptainKyc",
+      "description": "Private captain onboarding KYC submission and vehicle registration metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the captain." },
+        "fullName": { "type": "string", "description": "Legal name on driving license." },
+        "phone": { "type": "string", "description": "Verified mobile number." },
+        "email": { "type": "string", "description": "Captain email ID." },
+        "panNumber": { "type": "string", "description": "Indian PAN card number (ABCDE1234F)." },
+        "bankAccountHolder": { "type": "string", "description": "Account holder name for payouts." },
+        "bankAccountNumber": { "type": "string", "description": "Bank account number (9-18 digits)." },
+        "bankIfsc": { "type": "string", "description": "Bank IFSC code (11 chars)." },
+        "drivingLicenseNumber": { "type": "string", "description": "Driving license number." },
+        "vehicleType": { "type": "string", "enum": ["CNG", "PRIME", "AUTO", "E_RICKSHAW", "BIKE", "PARCEL"] },
+        "vehicleNumber": { "type": "string", "description": "Vehicle registration plate (e.g., WB 04 J 8291)." },
+        "licenseDocName": { "type": "string", "description": "Uploaded driving license front image filename." },
+        "licenseDocUri": { "type": "string", "description": "Optional local URI hint for license front preview." },
+        "licenseBackDocName": { "type": "string", "description": "Uploaded driving license back image filename." },
+        "licenseBackDocUri": { "type": "string", "description": "Optional local URI hint for license back preview." },
+        "panDocName": { "type": "string", "description": "Uploaded PAN card image filename." },
+        "panDocUri": { "type": "string", "description": "Optional local URI hint for PAN card preview." },
+        "bikePhotoName": { "type": "string", "description": "Uploaded vehicle photo filename." },
+        "bikePhotoUri": { "type": "string", "description": "Optional local URI hint for vehicle photo preview." },
+        "kycStatus": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "VERIFIED"] },
+        "onlineAvailable": { "type": "boolean", "description": "Whether the captain is accepting dispatches." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId", "fullName", "phone", "email", "panNumber",
+        "bankAccountHolder", "bankAccountNumber", "bankIfsc",
+        "drivingLicenseNumber", "vehicleType", "vehicleNumber",
+        "licenseDocName", "licenseBackDocName", "panDocName",
+        "bikePhotoName", "kycStatus",
+        "onlineAvailable", "createdAt", "updatedAt"
+      ]
+    },
+    "RideBooking": {
+      "title": "RideBooking",
+      "description": "Booked Kolkata ride or parcel trip record owned by the rider.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the rider." },
+        "pickup": { "type": "string", "description": "Kolkata pickup landmark." },
+        "drop": { "type": "string", "description": "Kolkata destination landmark." },
+        "vehicleType": { "type": "string", "enum": ["CNG", "PRIME", "AUTO", "E_RICKSHAW", "BIKE", "PARCEL"] },
+        "fareInr": { "type": "integer", "description": "Estimated fare in INR." },
+        "distanceKm": { "type": "number", "description": "Estimated distance in kilometers." },
+        "etaMinutes": { "type": "integer", "description": "Estimated trip duration in minutes." },
+        "routeShortcut": { "type": "string", "description": "Recommended Kolkata shortcut or bridge." },
+        "captainName": { "type": "string", "description": "Assigned captain display name." },
+        "vehicleNumber": { "type": "string", "description": "Assigned vehicle plate number." },
+        "otpCode": { "type": "string", "description": "4-digit ride start OTP." },
+        "parcelNote": { "type": "string", "description": "Optional parcel instructions." },
+        "status": { "type": "string", "enum": ["BOOKED", "ARRIVING", "COMPLETED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId", "pickup", "drop", "vehicleType", "fareInr",
+        "distanceKm", "etaMinutes", "routeShortcut", "captainName",
+        "vehicleNumber", "otpCode", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "AiChatMessage": {
+      "title": "AiChatMessage",
+      "description": "Persisted AI route advisor chat message for the rider.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the rider." },
+        "sender": { "type": "string", "enum": ["USER", "AI"] },
+        "text": { "type": "string", "description": "Message body." },
+        "recommendedVehicle": { "type": "string", "description": "Optional recommended ride type." },
+        "bestRoute": { "type": "string", "description": "Optional shortcut route summary." },
+        "estimatedMinutes": { "type": "integer", "description": "Optional estimated travel minutes." },
+        "estimatedFareInr": { "type": "integer", "description": "Optional estimated fare in INR." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "sender", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User's private registration profile for Rider and Captain role selection."
+    },
+    "/users/{userId}/captainKyc/{docId}": {
+      "schema": { "$ref": "#/entities/CaptainKyc" },
+      "description": "Strictly private Captain KYC verification and vehicle metadata."
+    },
+    "/users/{userId}/rides/{rideId}": {
+      "schema": { "$ref": "#/entities/RideBooking" },
+      "description": "User's booked Kolkata rides and parcel deliveries."
+    },
+    "/users/{userId}/aiChats/{messageId}": {
+      "schema": { "$ref": "#/entities/AiChatMessage" },
+      "description": "User's AI Route Advisor conversation history."
+    }
+  }
+}

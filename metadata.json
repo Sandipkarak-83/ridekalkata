@@ -1,0 +1,6 @@
+{
+  "name": "KolkataRide",
+  "description": "Kolkata ride-booking and captain KYC app with AI route advisor for CNG, Prime, Auto, E-Rickshaw, Bike, and Parcel trips.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

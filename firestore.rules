@@ -1,0 +1,227 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidVehicleType(v) {
+      return v is string && v in ['CNG', 'PRIME', 'AUTO', 'E_RICKSHAW', 'BIKE', 'PARCEL'];
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.role is string && data.role in ['RIDER', 'CAPTAIN'] &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        (!('preferredArea' in data) || (data.preferredArea is string && data.preferredArea.size() <= 80)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCaptainKyc(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.panNumber is string && data.panNumber.matches('^[A-Z]{5}[0-9]{4}[A-Z]$') &&
+        data.bankAccountHolder is string && data.bankAccountHolder.size() >= 2 && data.bankAccountHolder.size() <= 80 &&
+        data.bankAccountNumber is string && data.bankAccountNumber.matches('^[0-9]{9,18}$') &&
+        data.bankIfsc is string && data.bankIfsc.matches('^[A-Z]{4}0[A-Z0-9]{6}$') &&
+        data.drivingLicenseNumber is string && data.drivingLicenseNumber.size() >= 8 && data.drivingLicenseNumber.size() <= 24 &&
+        isValidVehicleType(data.vehicleType) &&
+        data.vehicleNumber is string && data.vehicleNumber.size() >= 6 && data.vehicleNumber.size() <= 18 &&
+        data.licenseDocName is string && data.licenseDocName.size() >= 1 && data.licenseDocName.size() <= 120 &&
+        (!('licenseDocUri' in data) || (data.licenseDocUri is string && data.licenseDocUri.size() <= 500)) &&
+        data.licenseBackDocName is string && data.licenseBackDocName.size() >= 1 && data.licenseBackDocName.size() <= 120 &&
+        (!('licenseBackDocUri' in data) || (data.licenseBackDocUri is string && data.licenseBackDocUri.size() <= 500)) &&
+        data.panDocName is string && data.panDocName.size() >= 1 && data.panDocName.size() <= 120 &&
+        (!('panDocUri' in data) || (data.panDocUri is string && data.panDocUri.size() <= 500)) &&
+        data.bikePhotoName is string && data.bikePhotoName.size() >= 1 && data.bikePhotoName.size() <= 120 &&
+        (!('bikePhotoUri' in data) || (data.bikePhotoUri is string && data.bikePhotoUri.size() <= 500)) &&
+        data.kycStatus is string && data.kycStatus in ['SUBMITTED', 'UNDER_REVIEW', 'VERIFIED'] &&
+        data.onlineAvailable is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRideBooking(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.pickup is string && data.pickup.size() >= 2 && data.pickup.size() <= 120 &&
+        data.drop is string && data.drop.size() >= 2 && data.drop.size() <= 120 &&
+        isValidVehicleType(data.vehicleType) &&
+        data.fareInr is int && data.fareInr >= 10 && data.fareInr <= 50000 &&
+        data.distanceKm is number && data.distanceKm >= 0.2 && data.distanceKm <= 200.0 &&
+        data.etaMinutes is int && data.etaMinutes >= 1 && data.etaMinutes <= 180 &&
+        data.routeShortcut is string && data.routeShortcut.size() <= 180 &&
+        data.captainName is string && data.captainName.size() <= 80 &&
+        data.vehicleNumber is string && data.vehicleNumber.size() <= 20 &&
+        data.otpCode is string && data.otpCode.size() >= 4 && data.otpCode.size() <= 6 &&
+        (!('parcelNote' in data) || (data.parcelNote is string && data.parcelNote.size() <= 160)) &&
+        data.status is string && data.status in ['BOOKED', 'ARRIVING', 'COMPLETED', 'CANCELLED'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAiChatMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.sender is string && data.sender in ['USER', 'AI'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+        (!('recommendedVehicle' in data) || (data.recommendedVehicle is string && data.recommendedVehicle.size() <= 40)) &&
+        (!('bestRoute' in data) || (data.bestRoute is string && data.bestRoute.size() <= 240)) &&
+        (!('estimatedMinutes' in data) || (data.estimatedMinutes is int && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 300)) &&
+        (!('estimatedFareInr' in data) || (data.estimatedFareInr is int && data.estimatedFareInr >= 0 && data.estimatedFareInr <= 50000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- 1. USER PROFILES ---
+    match /users/{userId}/profile/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(docId) &&
+        incoming().keys().hasAll(['userId', 'role', 'fullName', 'phone', 'email', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'role', 'fullName', 'phone', 'email', 'preferredArea', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(docId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'fullName', 'phone', 'email', 'preferredArea', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(docId);
+    }
+
+    // --- 2. CAPTAIN KYC (Strictly Private PII) ---
+    match /users/{userId}/captainKyc/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(docId) &&
+        incoming().keys().hasAll([
+          'userId', 'fullName', 'phone', 'email', 'panNumber',
+          'bankAccountHolder', 'bankAccountNumber', 'bankIfsc',
+          'drivingLicenseNumber', 'vehicleType', 'vehicleNumber',
+          'licenseDocName', 'licenseBackDocName', 'panDocName',
+          'bikePhotoName', 'kycStatus',
+          'onlineAvailable', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'fullName', 'phone', 'email', 'panNumber',
+          'bankAccountHolder', 'bankAccountNumber', 'bankIfsc',
+          'drivingLicenseNumber', 'vehicleType', 'vehicleNumber',
+          'licenseDocName', 'licenseDocUri', 'licenseBackDocName', 'licenseBackDocUri',
+          'panDocName', 'panDocUri', 'bikePhotoName', 'bikePhotoUri',
+          'kycStatus', 'onlineAvailable', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().kycStatus == 'SUBMITTED' &&
+        isValidCaptainKyc(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(docId) &&
+        isValidCaptainKyc(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Action: Update KYC details (cannot self-promote to VERIFIED)
+          (
+            incoming().kycStatus == 'SUBMITTED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'email', 'panNumber',
+              'bankAccountHolder', 'bankAccountNumber', 'bankIfsc',
+              'drivingLicenseNumber', 'vehicleType', 'vehicleNumber',
+              'licenseDocName', 'licenseDocUri', 'licenseBackDocName', 'licenseBackDocUri',
+              'panDocName', 'panDocUri', 'bikePhotoName', 'bikePhotoUri',
+              'kycStatus', 'updatedAt'
+            ])
+          ) ||
+          // Action: Toggle Captain dispatch availability
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['onlineAvailable', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isOwner(userId) && isValidId(docId);
+    }
+
+    // --- 3. RIDER BOOKINGS ---
+    match /users/{userId}/rides/{rideId} {
+      allow get: if isOwner(userId) && isValidId(rideId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(rideId) &&
+        incoming().keys().hasAll([
+          'userId', 'pickup', 'drop', 'vehicleType', 'fareInr',
+          'distanceKm', 'etaMinutes', 'routeShortcut', 'captainName',
+          'vehicleNumber', 'otpCode', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'pickup', 'drop', 'vehicleType', 'fareInr',
+          'distanceKm', 'etaMinutes', 'routeShortcut', 'captainName',
+          'vehicleNumber', 'otpCode', 'parcelNote', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().status == 'BOOKED' &&
+        isValidRideBooking(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(rideId) &&
+        isValidRideBooking(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        // Terminal state locking
+        !(existing().status in ['COMPLETED', 'CANCELLED']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(rideId);
+    }
+
+    // --- 4. AI ROUTE ADVISOR CHAT ---
+    match /users/{userId}/aiChats/{messageId} {
+      allow get: if isOwner(userId) && isValidId(messageId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(messageId) &&
+        incoming().keys().hasAll(['userId', 'sender', 'text', 'createdAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'sender', 'text', 'recommendedVehicle',
+          'bestRoute', 'estimatedMinutes', 'estimatedFareInr', 'createdAt'
+        ]) &&
+        isValidAiChatMessage(incoming(), userId);
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+  }
+}

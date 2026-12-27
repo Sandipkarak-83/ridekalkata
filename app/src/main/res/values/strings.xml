@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">KolkataRide</string>
+    <string name="tagline_kolkata">Smart rides, shortcuts &amp; verified captains across Kolkata</string>
+    <string name="role_rider_title">Rider</string>
+    <string name="role_rider_subtitle">CNG, Prime, Auto, Toto, Bike &amp; Parcel</string>
+    <string name="role_captain_title">Captain</string>
+    <string name="role_captain_subtitle">KYC verify &amp; drive in Kolkata</string>
+    <string name="action_sign_in_google">Sign in with Google</string>
+    <string name="action_ride_now">Ride Now</string>
+    <string name="action_book_parcel">Send Parcel Now</string>
+    <string name="action_submit_kyc">Submit KYC Verification</string>
+    <string name="action_upload_license">Upload Driving License</string>
+    <string name="action_upload_vehicle">Upload Bike / Vehicle Image</string>
+    <string name="nav_ride">Ride</string>
+    <string name="nav_ai">AI Guide</string>
+    <string name="nav_captain">Captain</string>
+    <string name="nav_trips">Trips</string>
+    <string name="ai_placeholder">Ask best ride, bridge shortcut, time or fare in Kolkata...</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+    <string name="error_auth_required">Please sign in with Google to continue.</string>
+    <string name="cd_hero_kolkata">3D isometric view of Howrah Bridge in Kolkata with glowing route</string>
+    <string name="cd_fleet_3d">3D lineup of CNG, Prime, Auto, E-Rickshaw, Bike, and Parcel vehicles</string>
+    <string name="cd_rider_role">3D Rider booking illustration</string>
+    <string name="cd_captain_role">3D Captain helmet and verification shield illustration</string>
+</resources>
