@@ -250,3 +250,52 @@ test("AI chat messages: create and list succeed; update rejected", async () => {
     })
   );
 });
+
+test("Payments ledger: create PENDING, settle once, reject amount tamper and cross-user reads", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 4000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("pay_1").set({
+      userId: ALICE_UID,
+      rideId: "ride_1",
+      amountInr: 225,
+      method: "UPI",
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject cross-user read
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("payments").doc("pay_1").get()
+  );
+
+  // Reject amount tampering
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("pay_1").update({
+      amountInr: 10,
+      status: "SETTLED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Settle cleanly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("pay_1").update({
+      status: "SETTLED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Terminal state lock prevents re-opening settled payment
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("pay_1").update({
+      status: "REFUNDED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

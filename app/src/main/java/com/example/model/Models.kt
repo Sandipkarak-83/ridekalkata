@@ -113,6 +113,27 @@ enum class ParcelWeightTier(
 
 const val SHOP_PICKUP_PRIORITY_SURCHARGE_INR = 15
 
+enum class PaymentMethod(val label: String) {
+    UPI("UPI"),
+    CASH("Cash");
+
+    companion object {
+        fun fromRaw(raw: String?): PaymentMethod =
+            entries.firstOrNull { it.name == raw } ?: UPI
+    }
+}
+
+enum class PaymentStatus {
+    PENDING,
+    SETTLED,
+    REFUNDED;
+
+    companion object {
+        fun fromRaw(raw: String?): PaymentStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
 enum class RideStatus {
     BOOKED,
     ARRIVING,
@@ -382,7 +403,22 @@ data class RideBooking(
     val vehicleNumber: String = "",
     val otpCode: String = "",
     val parcelNote: String = "",
+    val paymentId: String = "",
+    val paymentMethod: String = PaymentMethod.UPI.name,
     val status: String = RideStatus.BOOKED.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PaymentLedgerRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val rideId: String = "",
+    val amountInr: Long = 0L,
+    val method: String = PaymentMethod.UPI.name,
+    val status: String = PaymentStatus.PENDING.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -7,7 +7,12 @@ import com.example.core.handleFirestoreError
 import com.example.model.AiChatRecord
 import com.example.model.AiRouteRecommendation
 import com.example.model.CaptainKyc
+import com.example.data.stores.StoreKind
+import com.example.data.stores.StoreMetricsRegistry
 import com.example.model.KycStatus
+import com.example.model.PaymentLedgerRecord
+import com.example.model.PaymentMethod
+import com.example.model.PaymentStatus
 import com.example.model.RideBooking
 import com.example.model.RideStatus
 import com.example.model.UserProfile
@@ -29,12 +34,16 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
-class KolkataRepository(private val db: FirebaseFirestore) {
+class KolkataRepository(
+    private val db: FirebaseFirestore,
+    private val metrics: StoreMetricsRegistry? = null
+) {
 
-    constructor(context: Context) : this(
+    constructor(context: Context, metrics: StoreMetricsRegistry? = null) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        metrics
     )
 
     private val auth = Firebase.auth
@@ -84,7 +93,24 @@ class KolkataRepository(private val db: FirebaseFirestore) {
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(RideBooking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val list = snap.toObjects(RideBooking::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    metrics?.record(StoreKind.BOOKING_PAYMENT, list.size, 850L, "SYNC(${list.size})")
+                    list
+                }
+                .catch { error -> handleStreamError(error, uid, OperationType.LIST, path) }
+        )
+    }
+
+    fun observePayments(): Flow<List<PaymentLedgerRecord>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/payments"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("payments")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PaymentLedgerRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error -> handleStreamError(error, uid, OperationType.LIST, path) }
         )
@@ -367,36 +393,62 @@ class KolkataRepository(private val db: FirebaseFirestore) {
         captainName: String,
         vehicleNumber: String,
         otpCode: String,
-        parcelNote: String
+        parcelNote: String,
+        paymentMethod: PaymentMethod = PaymentMethod.UPI
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/rides"
         return try {
+            val start = System.nanoTime()
             val uid = requireUserId()
-            val docRef = db.collection("users").document(uid).collection("rides").document()
-            docPath = docRef.path
+            val userDoc = db.collection("users").document(uid)
+            val rideRef = userDoc.collection("rides").document()
+            val paymentRef = userDoc.collection("payments").document()
+            docPath = rideRef.path
 
-            val payload = mutableMapOf<String, Any>(
+            val safeFare = fareInr.coerceIn(10, 50000)
+            val ridePayload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "pickup" to pickup.trim().take(120),
                 "drop" to drop.trim().take(120),
                 "vehicleType" to vehicleType.name,
-                "fareInr" to fareInr.coerceIn(10, 50000),
+                "fareInr" to safeFare,
                 "distanceKm" to distanceKm.coerceIn(0.2, 200.0),
                 "etaMinutes" to etaMinutes.coerceIn(1, 180),
                 "routeShortcut" to routeShortcut.trim().take(180),
                 "captainName" to captainName.trim().take(80),
                 "vehicleNumber" to vehicleNumber.trim().take(20),
                 "otpCode" to otpCode.take(6),
+                "paymentId" to paymentRef.id,
+                "paymentMethod" to paymentMethod.name,
                 "status" to RideStatus.BOOKED.name,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val cleanNote = parcelNote.trim().take(160)
             if (cleanNote.isNotEmpty()) {
-                payload["parcelNote"] = cleanNote
+                ridePayload["parcelNote"] = cleanNote
             }
-            docRef.set(payload).await()
-            Result.success(docRef.id)
+
+            val paymentPayload = mapOf<String, Any>(
+                "userId" to uid,
+                "rideId" to rideRef.id,
+                "amountInr" to safeFare,
+                "method" to paymentMethod.name,
+                "status" to PaymentStatus.PENDING.name,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            // PostgreSQL-pattern ACID transaction: ride booking & payment ledger succeed or roll back together
+            db.runTransaction { tx ->
+                tx.set(rideRef, ridePayload)
+                tx.set(paymentRef, paymentPayload)
+                rideRef.id
+            }.await()
+
+            val micros = ((System.nanoTime() - start) / 1000L).coerceAtLeast(1L)
+            metrics?.record(StoreKind.BOOKING_PAYMENT, 1, micros, "ACID TX BOOK+PAY")
+            Result.success(rideRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -408,16 +460,51 @@ class KolkataRepository(private val db: FirebaseFirestore) {
     suspend fun updateRideStatus(rideId: String, status: RideStatus): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/rides/$rideId"
         return try {
+            val start = System.nanoTime()
             val uid = requireUserId()
             require(rideId.isNotBlank()) { "Ride ID cannot be blank." }
-            val docRef = db.collection("users").document(uid).collection("rides").document(rideId)
-            docPath = docRef.path
-            docRef.update(
-                mapOf(
-                    "status" to status.name,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val userDoc = db.collection("users").document(uid)
+            val rideRef = userDoc.collection("rides").document(rideId)
+            docPath = rideRef.path
+
+            val targetPaymentStatus = when (status) {
+                RideStatus.COMPLETED -> PaymentStatus.SETTLED
+                RideStatus.CANCELLED -> PaymentStatus.REFUNDED
+                else -> null
+            }
+
+            // Atomically update ride status + linked payment ledger status when terminating a trip
+            db.runTransaction { tx ->
+                val rideSnap = tx.get(rideRef)
+                val paymentId = rideSnap.getString("paymentId").orEmpty()
+                val paymentRef = if (paymentId.isNotBlank() && targetPaymentStatus != null) {
+                    userDoc.collection("payments").document(paymentId)
+                } else null
+                val paymentSnap = paymentRef?.let { tx.get(it) }
+
+                tx.update(
+                    rideRef,
+                    mapOf(
+                        "status" to status.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+
+                if (paymentRef != null && paymentSnap != null && paymentSnap.exists() &&
+                    paymentSnap.getString("status") == PaymentStatus.PENDING.name
+                ) {
+                    tx.update(
+                        paymentRef,
+                        mapOf(
+                            "status" to targetPaymentStatus!!.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+
+            val micros = ((System.nanoTime() - start) / 1000L).coerceAtLeast(1L)
+            metrics?.record(StoreKind.BOOKING_PAYMENT, 1, micros, "ACID TX ${status.name}")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

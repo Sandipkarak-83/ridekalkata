@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.stores.PickupSearchIndex
 import com.example.model.KolkataData
 import com.example.model.KolkataSpot
 import com.example.model.ParcelWeightTier
@@ -68,7 +70,8 @@ fun LocationSearchAndPasteCard(
     onSetDrop: (KolkataSpot) -> Unit,
     onToggleFavorite: (KolkataSpot) -> Unit,
     onCustomPinned: (KolkataSpot, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    searchIndex: PickupSearchIndex? = null
 ) {
     val clipboard = LocalClipboardManager.current
     var query by remember { mutableStateOf("") }
@@ -83,9 +86,14 @@ fun LocationSearchAndPasteCard(
         merged.values.toList()
     }
 
-    val searchResults = remember(query, availableSpots) {
+    LaunchedEffect(availableSpots, searchIndex) {
+        searchIndex?.rebuild(availableSpots)
+    }
+
+    val searchResults = remember(query, availableSpots, searchIndex) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) emptyList()
+        else if (searchIndex != null) searchIndex.search(q, limit = 5)
         else availableSpots.filter {
             it.name.lowercase().contains(q) || it.zone.lowercase().contains(q)
         }.take(5)

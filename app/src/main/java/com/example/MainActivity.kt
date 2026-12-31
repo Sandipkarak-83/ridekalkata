@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.History
@@ -52,9 +54,16 @@ import com.example.core.configureAppCheck
 import com.example.core.signOut
 import com.example.data.AiRouteAdvisorService
 import com.example.data.KolkataRepository
+import com.example.data.local.LocalTelemetryWarehouseRepository
+import com.example.data.local.PolyglotLocalDatabase
+import com.example.data.stores.OtpTtlStore
+import com.example.data.stores.PickupSearchIndex
+import com.example.data.stores.SpatialDriverIndex
+import com.example.data.stores.StoreMetricsRegistry
 import com.example.model.UiState
 import com.example.model.UserRole
 import com.example.ui.screens.AiAdvisorScreen
+import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.AuthPortalScreen
 import com.example.ui.screens.CaptainPortalScreen
 import com.example.ui.screens.RiderHomeScreen
@@ -74,6 +83,7 @@ private enum class AppTab(
     RIDE("ride", "Ride", Icons.Rounded.DirectionsCar, Icons.Outlined.DirectionsCar),
     AI("ai", "AI Guide", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
     CAPTAIN("captain", "Captain", Icons.Rounded.VerifiedUser, Icons.Outlined.VerifiedUser),
+    ANALYTICS("analytics", "Analytics", Icons.Rounded.Analytics, Icons.Outlined.Analytics),
     TRIPS("trips", "Trips", Icons.Rounded.History, Icons.Outlined.History)
 }
 
@@ -153,20 +163,47 @@ private fun AuthenticatedKolkataApp(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val repository = remember(context) { KolkataRepository(context.applicationContext) }
+    val metricsRegistry = remember { StoreMetricsRegistry() }
+    val otpStore = remember(metricsRegistry) { OtpTtlStore(metricsRegistry) }
+    val spatialIndex = remember(metricsRegistry) { SpatialDriverIndex(metricsRegistry) }
+    val searchIndex = remember(metricsRegistry) { PickupSearchIndex(metricsRegistry) }
+    val localDb = remember(context) { PolyglotLocalDatabase.getInstance(context.applicationContext) }
+    val warehouseRepo = remember(localDb, metricsRegistry) {
+        LocalTelemetryWarehouseRepository(localDb, metricsRegistry)
+    }
+    val repository = remember(context, metricsRegistry) {
+        KolkataRepository(context.applicationContext, metricsRegistry)
+    }
     val aiAdvisor = remember { AiRouteAdvisorService() }
     val vm: KolkataViewModel = viewModel(
         key = uid,
-        factory = KolkataViewModel.factory(repository, aiAdvisor, initialRole)
+        factory = KolkataViewModel.factory(
+            repository = repository,
+            aiAdvisor = aiAdvisor,
+            initialRole = initialRole,
+            metricsRegistry = metricsRegistry,
+            otpStore = otpStore,
+            spatialIndex = spatialIndex,
+            searchIndex = searchIndex,
+            warehouseRepo = warehouseRepo
+        )
     )
 
     val profileState by vm.profileState.collectAsStateWithLifecycle()
     val kycState by vm.captainKycState.collectAsStateWithLifecycle()
     val ridesState by vm.ridesState.collectAsStateWithLifecycle()
+    val paymentsState by vm.paymentsState.collectAsStateWithLifecycle()
     val chatsState by vm.aiChatsState.collectAsStateWithLifecycle()
     val pickup by vm.selectedPickup.collectAsStateWithLifecycle()
     val drop by vm.selectedDrop.collectAsStateWithLifecycle()
     val selectedVehicle by vm.selectedVehicle.collectAsStateWithLifecycle()
+    val selectedPaymentMethod by vm.selectedPaymentMethod.collectAsStateWithLifecycle()
+    val nearbyDrivers by vm.nearbyDrivers.collectAsStateWithLifecycle()
+    val activeOtpEntries by vm.activeOtpEntries.collectAsStateWithLifecycle()
+    val storeMetrics by vm.storeMetrics.collectAsStateWithLifecycle()
+    val telemetryCount by vm.telemetryCount.collectAsStateWithLifecycle()
+    val recentTelemetry by vm.recentTelemetry.collectAsStateWithLifecycle()
+    val warehouseReport by vm.warehouseReport.collectAsStateWithLifecycle()
     val parcelNote by vm.parcelNote.collectAsStateWithLifecycle()
     val parcelWeightTier by vm.parcelWeightTier.collectAsStateWithLifecycle()
     val shopPickupPriority by vm.shopPickupPriority.collectAsStateWithLifecycle()
@@ -267,6 +304,10 @@ private fun AuthenticatedKolkataApp(
                             parcelNote = parcelNote,
                             parcelWeightTier = parcelWeightTier,
                             shopPickupPriority = shopPickupPriority,
+                            paymentMethod = selectedPaymentMethod,
+                            nearbyDrivers = nearbyDrivers,
+                            activeOtpEntry = activeRide?.let { activeOtpEntries[it.id] },
+                            searchIndex = vm.searchIndex,
                             bookingInProgress = bookingInProgress,
                             activeRide = activeRide,
                             onPickupChange = vm::selectPickup,
@@ -276,6 +317,8 @@ private fun AuthenticatedKolkataApp(
                             onParcelNoteChange = vm::updateParcelNote,
                             onParcelWeightChange = vm::updateParcelWeightTier,
                             onShopPriorityChange = vm::updateShopPickupPriority,
+                            onPaymentMethodChange = vm::selectPaymentMethod,
+                            onRegenerateOtp = vm::regenerateRideOtp,
                             onRegisterRider = { name, phone, mail, area, done ->
                                 vm.registerProfile(UserRole.RIDER, name, phone, mail, area, done)
                             },
@@ -332,6 +375,15 @@ private fun AuthenticatedKolkataApp(
                                 )
                             },
                             onToggleOnline = vm::toggleCaptainOnline
+                        )
+
+                        AppTab.ANALYTICS -> AnalyticsScreen(
+                            report = warehouseReport,
+                            storeMetrics = storeMetrics,
+                            telemetryCount = telemetryCount,
+                            recentTelemetry = recentTelemetry,
+                            paymentsState = paymentsState,
+                            onRefreshWarehouse = vm::refreshWarehouseSnapshot
                         )
 
                         AppTab.TRIPS -> TripsAndProfileScreen(

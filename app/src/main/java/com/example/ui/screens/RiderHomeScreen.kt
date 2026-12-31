@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -33,7 +34,10 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,13 +52,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,8 +77,12 @@ import com.example.core.demoFallbackGps
 import com.example.core.fetchCurrentGpsOrFallback
 import com.example.core.formatCoordsShort
 import com.example.core.hasLocationPermission
+import com.example.data.stores.NearbyDriverMatch
+import com.example.data.stores.OtpCacheEntry
+import com.example.data.stores.PickupSearchIndex
 import com.example.model.KolkataData
 import com.example.model.ParcelWeightTier
+import com.example.model.PaymentMethod
 import kotlinx.coroutines.launch
 import com.example.model.RideBooking
 import com.example.model.RideStatus
@@ -99,6 +110,10 @@ fun RiderHomeScreen(
     parcelNote: String,
     parcelWeightTier: ParcelWeightTier = ParcelWeightTier.UP_TO_5KG,
     shopPickupPriority: Boolean = false,
+    paymentMethod: PaymentMethod = PaymentMethod.UPI,
+    nearbyDrivers: List<NearbyDriverMatch> = emptyList(),
+    activeOtpEntry: OtpCacheEntry? = null,
+    searchIndex: PickupSearchIndex? = null,
     bookingInProgress: Boolean,
     activeRide: RideBooking?,
     onPickupChange: (String) -> Unit,
@@ -108,6 +123,8 @@ fun RiderHomeScreen(
     onParcelNoteChange: (String) -> Unit,
     onParcelWeightChange: (ParcelWeightTier) -> Unit = {},
     onShopPriorityChange: (Boolean) -> Unit = {},
+    onPaymentMethodChange: (PaymentMethod) -> Unit = {},
+    onRegenerateOtp: (String) -> Unit = {},
     onRegisterRider: (name: String, phone: String, email: String, area: String, onDone: () -> Unit) -> Unit,
     onBookRide: () -> Unit,
     onUpdateRideStatus: (String, RideStatus) -> Unit,
@@ -271,6 +288,8 @@ fun RiderHomeScreen(
             item {
                 ActiveRideTicketCard(
                     ride = activeRide,
+                    otpEntry = activeOtpEntry,
+                    onRegenerateOtp = { onRegenerateOtp(activeRide.id) },
                     onComplete = { onUpdateRideStatus(activeRide.id, RideStatus.COMPLETED) },
                     onCancel = { onUpdateRideStatus(activeRide.id, RideStatus.CANCELLED) }
                 )
@@ -471,6 +490,7 @@ fun RiderHomeScreen(
                 favorites = favorites,
                 pickupName = pickup,
                 dropName = drop,
+                searchIndex = searchIndex,
                 onSetPickup = { spot ->
                     KolkataData.registerCustomSpot(spot)
                     onPickupChange(spot.name)
@@ -525,6 +545,13 @@ fun RiderHomeScreen(
                         color = HooghlyTeal
                     )
                 }
+            }
+        }
+
+        // Spatial Index: Nearest 3 online Kolkata captains around Pickup
+        if (nearbyDrivers.isNotEmpty()) {
+            item {
+                NearbyCaptainsSpatialStrip(matches = nearbyDrivers)
             }
         }
 
@@ -677,7 +704,56 @@ fun RiderHomeScreen(
                             color = accent
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // Payment Method selector (atomic Firestore ACID ledger: UPI or Cash)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PaymentMethod.entries.forEach { method ->
+                            val selected = method == paymentMethod
+                            val icon = if (method == PaymentMethod.UPI) {
+                                Icons.Rounded.AccountBalanceWallet
+                            } else {
+                                Icons.Rounded.Payments
+                            }
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = if (selected) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable { onPaymentMethodChange(method) }
+                                    .testTag("pay_method_${method.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = method.label,
+                                        tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (method == PaymentMethod.UPI) "Pay UPI" else "Pay Cash",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
                             if (profile == null) {
@@ -833,13 +909,116 @@ private fun LandmarkDropdownField(
 }
 
 @Composable
+private fun NearbyCaptainsSpatialStrip(matches: List<NearbyDriverMatch>) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, HooghlyTeal.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("nearby_captains_strip")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.GpsFixed,
+                        contentDescription = null,
+                        tint = HooghlyTeal,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Nearby Captains (Spatial Index)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = "${matches.size} nearest",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = HooghlyTeal
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(matches, key = { it.driver.driverId }) { match ->
+                    val typeAccent = vehicleAccentColor(match.driver.vehicleType)
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = match.driver.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "• ${match.driver.vehicleType.displayName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = typeAccent
+                                )
+                            }
+                            Text(
+                                text = "${match.distanceKm} km • ${match.etaMinutes} min • Cell ${match.gridBucket}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = match.driver.plate,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ActiveRideTicketCard(
     ride: RideBooking,
+    otpEntry: OtpCacheEntry?,
+    onRegenerateOtp: () -> Unit,
     onComplete: () -> Unit,
     onCancel: () -> Unit
 ) {
     val vehicle = VehicleType.fromRaw(ride.vehicleType)
     val accent = vehicleAccentColor(vehicle)
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(otpEntry?.expiresAtMs, ride.id) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val effectiveOtp = otpEntry?.code ?: ride.otpCode
+    val remainingSec = otpEntry?.remainingSeconds(nowMs) ?: 0
+    val isOtpExpired = otpEntry == null || otpEntry.isExpired(nowMs)
+    val progress = if (otpEntry != null && !isOtpExpired) {
+        (remainingSec / 60f).coerceIn(0f, 1f)
+    } else 0f
+    val payMethod = PaymentMethod.fromRaw(ride.paymentMethod)
 
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -863,7 +1042,10 @@ private fun ActiveRideTicketCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Vehicle3DIcon(type = vehicle, size = 40.dp)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
@@ -879,13 +1061,15 @@ private fun ActiveRideTicketCard(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = accent,
-                    contentColor = Color(0xFF0E131B)
+                    color = if (isOtpExpired) MaterialTheme.colorScheme.errorContainer else accent,
+                    contentColor = if (isOtpExpired) MaterialTheme.colorScheme.onErrorContainer else Color(0xFF0E131B),
+                    modifier = Modifier.testTag("active_otp_badge")
                 ) {
                     Text(
-                        text = "OTP ${ride.otpCode}",
+                        text = if (isOtpExpired) "OTP EXPIRED" else "OTP $effectiveOtp",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -893,16 +1077,107 @@ private fun ActiveRideTicketCard(
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
+
+            // 60-second Redis-pattern OTP TTL bar
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    1.dp,
+                    if (isOtpExpired) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else HooghlyTeal.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = null,
+                                tint = if (isOtpExpired) MaterialTheme.colorScheme.error else HooghlyTeal,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isOtpExpired) {
+                                    "60s OTP cache expired (auto-evicted)"
+                                } else {
+                                    "EXPIRES IN ${remainingSec}s • RAM TTL"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isOtpExpired) MaterialTheme.colorScheme.error else HooghlyTeal,
+                                modifier = Modifier.testTag("otp_ttl_countdown")
+                            )
+                        }
+                        if (isOtpExpired || remainingSec <= 15) {
+                            TextButton(
+                                onClick = onRegenerateOtp,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("regenerate_otp_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Regenerate OTP",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Regenerate")
+                            }
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = if (isOtpExpired) MaterialTheme.colorScheme.error else HooghlyTeal,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "${ride.pickup} → ${ride.drop}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Text(
-                text = "Shortcut: ${ride.routeShortcut} • ${ride.etaMinutes} min • ₹${ride.fareInr}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Shortcut: ${ride.routeShortcut} • ${ride.etaMinutes} min • ₹${ride.fareInr}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = HooghlyTeal.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, HooghlyTeal.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "${payMethod.label} • ACID",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = HooghlyTeal,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
             if (ride.parcelNote.isNotBlank()) {
                 Text(
                     text = "Parcel: ${ride.parcelNote}",

@@ -83,7 +83,19 @@ service cloud.firestore {
         data.vehicleNumber is string && data.vehicleNumber.size() <= 20 &&
         data.otpCode is string && data.otpCode.size() >= 4 && data.otpCode.size() <= 6 &&
         (!('parcelNote' in data) || (data.parcelNote is string && data.parcelNote.size() <= 160)) &&
+        (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 128)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['UPI', 'CASH'])) &&
         data.status is string && data.status in ['BOOKED', 'ARRIVING', 'COMPLETED', 'CANCELLED'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPaymentRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.rideId is string && data.rideId.size() >= 1 && data.rideId.size() <= 128 &&
+        data.amountInr is int && data.amountInr >= 10 && data.amountInr <= 50000 &&
+        data.method is string && data.method in ['UPI', 'CASH'] &&
+        data.status is string && data.status in ['PENDING', 'SETTLED', 'REFUNDED'] &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -188,8 +200,8 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'userId', 'pickup', 'drop', 'vehicleType', 'fareInr',
           'distanceKm', 'etaMinutes', 'routeShortcut', 'captainName',
-          'vehicleNumber', 'otpCode', 'parcelNote', 'status',
-          'createdAt', 'updatedAt'
+          'vehicleNumber', 'otpCode', 'parcelNote', 'paymentId', 'paymentMethod',
+          'status', 'createdAt', 'updatedAt'
         ]) &&
         incoming().status == 'BOOKED' &&
         isValidRideBooking(incoming(), userId);
@@ -222,6 +234,36 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+
+    // --- 5. PAYMENT LEDGER (ACID paired with RideBooking) ---
+    match /users/{userId}/payments/{paymentId} {
+      allow get: if isOwner(userId) && isValidId(paymentId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(paymentId) &&
+        incoming().keys().hasAll([
+          'userId', 'rideId', 'amountInr', 'method', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'rideId', 'amountInr', 'method', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().status == 'PENDING' &&
+        isValidPaymentRecord(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(paymentId) &&
+        isValidPaymentRecord(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().rideId == existing().rideId &&
+        incoming().amountInr == existing().amountInr &&
+        incoming().method == existing().method &&
+        incoming().createdAt == existing().createdAt &&
+        existing().status == 'PENDING' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(paymentId);
     }
   }
 }

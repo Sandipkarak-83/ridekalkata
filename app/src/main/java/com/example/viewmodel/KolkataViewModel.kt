@@ -6,11 +6,25 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiRouteAdvisorService
 import com.example.data.KolkataRepository
+import com.example.data.local.LocalTelemetryWarehouseRepository
+import com.example.data.local.RideTelemetryEntity
+import com.example.data.local.WarehouseReport
+import com.example.data.stores.NearbyDriverMatch
+import com.example.data.stores.OtpCacheEntry
+import com.example.data.stores.OtpTtlStore
+import com.example.data.stores.PickupSearchIndex
+import com.example.data.stores.SpatialDriverIndex
+import com.example.data.stores.StoreHealthMetric
+import com.example.data.stores.StoreKind
+import com.example.data.stores.StoreMetricsRegistry
 import com.example.model.AiChatRecord
 import com.example.model.AiRouteRecommendation
 import com.example.model.CaptainKyc
 import com.example.model.KolkataData
+import com.example.model.KolkataSpot
 import com.example.model.ParcelWeightTier
+import com.example.model.PaymentLedgerRecord
+import com.example.model.PaymentMethod
 import com.example.model.RideBooking
 import com.example.model.RideStatus
 import com.example.model.UiState
@@ -34,7 +48,12 @@ private const val TAG = "KolkataViewModel"
 class KolkataViewModel(
     private val repository: KolkataRepository,
     private val aiAdvisor: AiRouteAdvisorService,
-    private val initialRole: UserRole
+    private val initialRole: UserRole,
+    val metricsRegistry: StoreMetricsRegistry,
+    val otpStore: OtpTtlStore,
+    val spatialIndex: SpatialDriverIndex,
+    val searchIndex: PickupSearchIndex,
+    val warehouseRepo: LocalTelemetryWarehouseRepository
 ) : ViewModel() {
 
     private val _selectedPickup = MutableStateFlow("Howrah Junction")
@@ -54,6 +73,12 @@ class KolkataViewModel(
 
     private val _shopPickupPriority = MutableStateFlow(false)
     val shopPickupPriority: StateFlow<Boolean> = _shopPickupPriority.asStateFlow()
+
+    private val _selectedPaymentMethod = MutableStateFlow(PaymentMethod.UPI)
+    val selectedPaymentMethod: StateFlow<PaymentMethod> = _selectedPaymentMethod.asStateFlow()
+
+    private val _nearbyDrivers = MutableStateFlow<List<NearbyDriverMatch>>(emptyList())
+    val nearbyDrivers: StateFlow<List<NearbyDriverMatch>> = _nearbyDrivers.asStateFlow()
 
     private val _activeRoleOverride = MutableStateFlow(initialRole)
     val activeRole: StateFlow<UserRole> = _activeRoleOverride.asStateFlow()
@@ -103,12 +128,52 @@ class KolkataViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val paymentsState: StateFlow<UiState<List<PaymentLedgerRecord>>> = repository.observePayments()
+        .map<List<PaymentLedgerRecord>, UiState<List<PaymentLedgerRecord>>> { UiState.Success(it) }
+        .catch { error ->
+            emit(unwrapStreamError(error, "Unable to load payment ledger"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     val aiChatsState: StateFlow<UiState<List<AiChatRecord>>> = repository.observeAiChats()
         .map<List<AiChatRecord>, UiState<List<AiChatRecord>>> { UiState.Success(it) }
         .catch { error ->
             emit(unwrapStreamError(error, "Unable to load AI chat history"))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val storeMetrics: StateFlow<Map<StoreKind, StoreHealthMetric>> = metricsRegistry.metrics
+    val activeOtpEntries: StateFlow<Map<String, OtpCacheEntry>> = otpStore.activeEntries
+
+    val telemetryCount: StateFlow<Int> = warehouseRepo.observeTelemetryCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+
+    val recentTelemetry: StateFlow<List<RideTelemetryEntity>> = warehouseRepo.observeRecentTelemetry()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val warehouseReport: StateFlow<WarehouseReport> = warehouseRepo.observeAnalyticsRows()
+        .map { WarehouseReport.fromRows(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WarehouseReport())
+
+    init {
+        searchIndex.rebuild(KolkataData.allSpots())
+        refreshNearbyDrivers()
+        viewModelScope.launch {
+            ridesState.collect { state ->
+                if (state is UiState.Success) {
+                    warehouseRepo.rebuildWarehouseSnapshot(state.data)
+                }
+            }
+        }
+    }
+
+    private fun refreshNearbyDrivers() {
+        _nearbyDrivers.value = spatialIndex.findNearest(
+            pickupName = _selectedPickup.value,
+            preferredVehicle = _selectedVehicle.value,
+            limit = 3
+        )
+    }
 
     private fun unwrapStreamError(error: Throwable, fallback: String): UiState.Error {
         val firestoreError = generateSequence(error) { it.cause }
@@ -123,6 +188,7 @@ class KolkataViewModel(
 
     fun selectPickup(spot: String) {
         _selectedPickup.value = spot
+        refreshNearbyDrivers()
     }
 
     fun selectDrop(spot: String) {
@@ -133,10 +199,35 @@ class KolkataViewModel(
         val oldPickup = _selectedPickup.value
         _selectedPickup.value = _selectedDrop.value
         _selectedDrop.value = oldPickup
+        refreshNearbyDrivers()
     }
 
     fun selectVehicle(type: VehicleType) {
         _selectedVehicle.value = type
+        refreshNearbyDrivers()
+    }
+
+    fun selectPaymentMethod(method: PaymentMethod) {
+        _selectedPaymentMethod.value = method
+    }
+
+    fun rebuildSearchIndex(spots: List<KolkataSpot>) {
+        searchIndex.rebuild(spots)
+    }
+
+    fun searchLocations(query: String): List<KolkataSpot> = searchIndex.search(query, limit = 5)
+
+    fun regenerateRideOtp(rideId: String) {
+        val entry = otpStore.issueOtp(rideId)
+        _actionMessage.value = "New 60s OTP issued: ${entry.code}"
+    }
+
+    fun refreshWarehouseSnapshot() {
+        val rides = (ridesState.value as? UiState.Success)?.data ?: emptyList()
+        viewModelScope.launch {
+            warehouseRepo.rebuildWarehouseSnapshot(rides)
+            _actionMessage.value = "Warehouse rollup refreshed (${rides.size} trips)."
+        }
     }
 
     fun updateParcelNote(note: String) {
@@ -222,8 +313,14 @@ class KolkataViewModel(
         val route = KolkataData.estimateRoute(pickup, drop)
         val fare = KolkataData.calculateFare(route, vehicle, weightTier, shopPriority)
         val eta = KolkataData.calculateEta(route, vehicle)
+        val nearest = _nearbyDrivers.value.firstOrNull()?.driver
         val seed = (pickup.hashCode() * 31 + drop.hashCode() + vehicle.ordinal)
-        val (captainName, plate) = KolkataData.assignCaptain(seed)
+        val (captainName, plate) = if (nearest != null) {
+            nearest.name to nearest.plate
+        } else {
+            KolkataData.assignCaptain(seed)
+        }
+        val paymentMethod = _selectedPaymentMethod.value
         val otp = (1000 + ((System.currentTimeMillis() % 9000).toInt())).toString()
         val combinedParcelNote = if (vehicle == VehicleType.PARCEL) {
             buildList {
@@ -246,16 +343,21 @@ class KolkataViewModel(
                 captainName = captainName,
                 vehicleNumber = plate,
                 otpCode = otp,
-                parcelNote = combinedParcelNote
+                parcelNote = combinedParcelNote,
+                paymentMethod = paymentMethod
             )
             _bookingInProgress.value = false
             result.fold(
                 onSuccess = { id ->
                     _latestBookedRideId.value = id
+                    otpStore.issueOtp(id, otp)
+                    viewModelScope.launch {
+                        warehouseRepo.appendRouteTelemetry(id, route.pickup, route.drop)
+                    }
                     _parcelNote.value = ""
                     _shopPickupPriority.value = false
                     _parcelWeightTier.value = ParcelWeightTier.UP_TO_5KG
-                    _actionMessage.value = "${vehicle.displayName} booked! OTP: $otp"
+                    _actionMessage.value = "${vehicle.displayName} booked (${paymentMethod.label})! 60s OTP: $otp"
                 },
                 onFailure = { err ->
                     _actionMessage.value = err.localizedMessage ?: "Could not book ride."
@@ -387,11 +489,25 @@ class KolkataViewModel(
         fun factory(
             repository: KolkataRepository,
             aiAdvisor: AiRouteAdvisorService,
-            initialRole: UserRole
+            initialRole: UserRole,
+            metricsRegistry: StoreMetricsRegistry,
+            otpStore: OtpTtlStore,
+            spatialIndex: SpatialDriverIndex,
+            searchIndex: PickupSearchIndex,
+            warehouseRepo: LocalTelemetryWarehouseRepository
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return KolkataViewModel(repository, aiAdvisor, initialRole) as T
+                return KolkataViewModel(
+                    repository = repository,
+                    aiAdvisor = aiAdvisor,
+                    initialRole = initialRole,
+                    metricsRegistry = metricsRegistry,
+                    otpStore = otpStore,
+                    spatialIndex = spatialIndex,
+                    searchIndex = searchIndex,
+                    warehouseRepo = warehouseRepo
+                ) as T
             }
         }
     }

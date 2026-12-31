@@ -71,6 +71,8 @@
         "vehicleNumber": { "type": "string", "description": "Assigned vehicle plate number." },
         "otpCode": { "type": "string", "description": "4-digit ride start OTP." },
         "parcelNote": { "type": "string", "description": "Optional parcel instructions." },
+        "paymentId": { "type": "string", "description": "Linked ACID payment ledger document ID." },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "CASH"], "description": "Selected payment method." },
         "status": { "type": "string", "enum": ["BOOKED", "ARRIVING", "COMPLETED", "CANCELLED"] },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
@@ -96,6 +98,21 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "sender", "text", "createdAt"]
+    },
+    "PaymentLedger": {
+      "title": "PaymentLedger",
+      "description": "Atomic booking payment record created alongside RideBooking in one ACID transaction.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the rider." },
+        "rideId": { "type": "string", "description": "Linked ride document ID." },
+        "amountInr": { "type": "integer", "description": "Charged amount in INR." },
+        "method": { "type": "string", "enum": ["UPI", "CASH"] },
+        "status": { "type": "string", "enum": ["PENDING", "SETTLED", "REFUNDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "rideId", "amountInr", "method", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -114,6 +131,10 @@
     "/users/{userId}/aiChats/{messageId}": {
       "schema": { "$ref": "#/entities/AiChatMessage" },
       "description": "User's AI Route Advisor conversation history."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentLedger" },
+      "description": "Atomic booking payment ledger records paired with RideBooking."
     }
   }
 }
